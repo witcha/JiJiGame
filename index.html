@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RC Drift Racer - Joystick Edition</title>
+    <title>RC Drift Racer - Multi-Input Edition</title>
     <style>
         body {
             margin: 0;
@@ -22,6 +22,7 @@
             box-shadow: 0 10px 30px rgba(0,0,0,0.5);
             border: 4px solid #555;
             border-radius: 4px;
+            cursor: crosshair;
         }
         .controls {
             margin-top: 15px;
@@ -35,11 +36,11 @@
 </head>
 <body>
 
-    <h2>RC Drift Racer - Joystick Support</h2>
+    <h2>RC Drift Racer - Mouse & Controller</h2>
     <canvas id="gameCanvas" width="800" height="600"></canvas>
     <div class="controls">
-        <strong>Keyboard:</strong> <span>W/S</span> Accel/Brake | <span>A/D</span> Steer | <span>Space</span> Drift<br>
-        <strong>Controller:</strong> <span>Left Stick</span> Steer & Accel | <span>Button 0 (A/Cross)</span> Drift <br>
+        <strong>Mouse:</strong> Move <span>Left/Right</span> to Steer | <span>Left Click</span> to Gas | <span>Right Click</span> to Drift<br>
+        <strong>Keyboard:</strong> <span>W/S</span> Gas/Brake | <span>A/D</span> Steer | <span>Space</span> Drift<br>
         <div id="gamepadStatus" class="status">Plug in a controller and press any button to connect...</div>
     </div>
 
@@ -47,31 +48,48 @@
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
-// Keyboard Input Tracking
+// Input States
 const keys = { w: false, a: false, s: false, d: false, Space: false };
+const mouse = { x: 400, y: 300, leftPressed: false, rightPressed: false };
 
+// Keyboard Listeners
 window.addEventListener("keydown", (e) => {
     let key = e.key.toLowerCase();
     if (e.code === "Space") key = "Space";
     if (key in keys) keys[key] = true;
 });
-
 window.addEventListener("keyup", (e) => {
     let key = e.key.toLowerCase();
     if (e.code === "Space") key = "Space";
     if (key in keys) keys[key] = false;
 });
 
+// Mouse Listeners
+canvas.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouse.x = e.clientX - rect.left;
+    mouse.y = e.clientY - rect.top;
+});
+canvas.addEventListener("mousedown", (e) => {
+    if (e.button === 0) mouse.leftPressed = true;   // Left click
+    if (e.button === 2) mouse.rightPressed = true;  // Right click
+});
+canvas.addEventListener("mouseup", (e) => {
+    if (e.button === 0) mouse.leftPressed = false;
+    if (e.button === 2) mouse.rightPressed = false;
+});
+// Prevent the right-click menu from popping up over our game
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+
 // Gamepad Status Indicator
 window.addEventListener("gamepadconnected", (e) => {
     document.getElementById("gamepadStatus").innerHTML = `🎮 Controller Connected: <span style="color:#00ff00">${e.gamepad.id.split('(')[0]}</span>`;
 });
-
 window.addEventListener("gamepaddisconnected", () => {
-    document.getElementById("gamepadStatus").innerHTML = "❌ Controller Disconnected. Revert to Keyboard.";
+    document.getElementById("gamepadStatus").innerHTML = "❌ Controller Disconnected.";
 });
 
-// Track layout configuration
+// Track layout
 const track = {
     outerWall: { x: 400, y: 300, radius: 280 },
     innerWall: { x: 400, y: 300, radius: 130 }
@@ -88,11 +106,10 @@ const car = {
     maxSpeed: 5.5,
     accel: 0.15,
     decel: 0.05,
-    turnSpeed: 0.07, // Slightly boosted for snappier stick response
+    turnSpeed: 0.07,
     
     lateralFriction: 0.88, 
     driftFriction: 0.96,   
-
     vx: 0,
     vy: 0,
 
@@ -101,28 +118,36 @@ const car = {
         let throttleInput = 0;
         let isDrifting = keys.Space;
 
-        // --- 1. Read Gamepad Input ---
+        // 1. Check Gamepad (Direct API Reading fallback)
         const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
-        const gp = gamepads[0]; // Take the first controller
+        const gp = gamepads[0] || gamepads[1] || gamepads[2] || gamepads[3]; // Search available slots
 
-        if (gp) {
-            // Left Stick Horizontal (Axis 0) & Vertical (Axis 1)
+        if (gp && gp.axes) {
             let stickX = gp.axes[0];
             let stickY = gp.axes[1];
-
-            // Apply a "Deadzone" so loose physical sticks don't cause ghost steering
             const deadzone = 0.15;
             
             if (Math.abs(stickX) > deadzone) steerInput = stickX;
-            if (Math.abs(stickY) > deadzone) throttleInput = -stickY; // Invert because up on stick is negative
+            if (Math.abs(stickY) > deadzone) throttleInput = -stickY;
 
-            // Button 0 is usually 'A' on Xbox or 'Cross' on PlayStation
-            if (gp.buttons[0].pressed) {
+            // Check standard button positions if mapping varies
+            if (gp.buttons[0]?.pressed || gp.buttons[1]?.pressed || gp.buttons[4]?.pressed) {
                 isDrifting = true;
             }
         }
 
-        // --- 2. Fallback to Keyboard if no stick input is detected ---
+        // 2. Check Mouse Controls (overrides keyboard if active)
+        const mouseSteerDeadzone = 20; 
+        const centerDistanceX = mouse.x - (canvas.width / 2);
+        
+        if (Math.abs(centerDistanceX) > mouseSteerDeadzone) {
+            // Map distance from center to a dynamic steering range between -1 and 1
+            steerInput = Math.min(Math.max(centerDistanceX / (canvas.width / 3), -1), 1);
+        }
+        if (mouse.leftPressed) throttleInput = 1;
+        if (mouse.rightPressed) isDrifting = true;
+
+        // 3. Fallback to Keyboard if no mouse/stick inputs are engaged
         if (steerInput === 0) {
             if (keys.a) steerInput = -1;
             if (keys.d) steerInput = 1;
@@ -132,27 +157,23 @@ const car = {
             if (keys.s) throttleInput = -1;
         }
 
-        // --- 3. Apply Analog Steering ---
+        // 4. Calculate Handling
         if (this.speed !== 0) {
             const directionMultiplier = this.speed > 0 ? 1 : -1;
-            // Scale steering by how hard the player is pushing the stick
             this.angle += steerInput * this.turnSpeed * directionMultiplier * (Math.abs(this.speed) / this.maxSpeed + 0.2);
         }
 
-        // --- 4. Apply Analog Throttle / Braking ---
+        // 5. Speed Mechanics
         if (throttleInput > 0) {
-            // Smoothly accelerate based on stick depth
             this.speed = Math.min(this.speed + (this.accel * throttleInput), this.maxSpeed);
         } else if (throttleInput < 0) {
-            // Reverse/Brake
             this.speed = Math.max(this.speed + (this.accel * throttleInput), -this.maxSpeed / 2);
         } else {
-            // Passive friction deceleration when coasting
             if (this.speed > 0) this.speed = Math.max(this.speed - this.decel, 0);
             if (this.speed < 0) this.speed = Math.min(this.speed + this.decel, 0);
         }
 
-        // --- 5. Drift Handling ---
+        // 6. Physics Application
         let forwardX = Math.cos(this.angle) * this.speed;
         let forwardY = Math.sin(this.angle) * this.speed;
         let currentLateralFriction = isDrifting ? this.driftFriction : this.lateralFriction;
@@ -160,10 +181,9 @@ const car = {
         this.vx = this.vx * currentLateralFriction + forwardX * (1 - currentLateralFriction);
         this.vy = this.vy * currentLateralFriction + forwardY * (1 - currentLateralFriction);
 
-        // --- 6. Position & Wall Collisions ---
+        // 7. Boundaries & Tracking Collision
         let nextX = this.x + this.vx;
         let nextY = this.y + this.vy;
-
         let dx = nextX - track.outerWall.x;
         let dy = nextY - track.outerWall.y;
         let distanceFromCenter = Math.sqrt(dx * dx + dy * dy);
@@ -172,22 +192,16 @@ const car = {
             let angleToWall = Math.atan2(dy, dx);
             nextX = track.outerWall.x + Math.cos(angleToWall) * (track.outerWall.radius - 10);
             nextY = track.outerWall.y + Math.sin(angleToWall) * (track.outerWall.radius - 10);
-            this.speed *= -0.4; 
-            this.vx *= -0.2;
-            this.vy *= -0.2;
+            this.speed *= -0.4; this.vx *= -0.2; this.vy *= -0.2;
         } else if (distanceFromCenter < track.innerWall.radius + 10) {
             let angleToWall = Math.atan2(dy, dx);
             nextX = track.innerWall.x + Math.cos(angleToWall) * (track.innerWall.radius + 10);
             nextY = track.innerWall.y + Math.sin(angleToWall) * (track.innerWall.radius + 10);
-            this.speed *= -0.4; 
-            this.vx *= -0.2;
-            this.vy *= -0.2;
+            this.speed *= -0.4; this.vx *= -0.2; this.vy *= -0.2;
         }
 
         this.x = nextX;
         this.y = nextY;
-        
-        // Save drift state to car object for rendering color
         this.isCurrentlyDrifting = isDrifting;
     },
 
@@ -195,20 +209,15 @@ const car = {
         ctx.save();
         ctx.translate(this.x, this.y);
         ctx.rotate(this.angle);
-
-        // Flash red when drifting
         ctx.fillStyle = this.isCurrentlyDrifting ? "#ff3366" : "#00ffcc"; 
         ctx.fillRect(-this.width / 2, -this.height / 2, this.width, this.height);
-
-        // Windshield
         ctx.fillStyle = "#fff";
         ctx.fillRect(this.width / 5, -this.height / 2 + 2, this.width / 5, this.height - 4);
-
         ctx.restore();
     }
 };
 
-// Skidmarks Persistent Logic
+// Skidmarks Array Logic
 const skidmarks = [];
 function createSkidmark(x, y) {
     if (car.isCurrentlyDrifting && Math.abs(car.speed) > 1) {
@@ -220,18 +229,13 @@ function createSkidmark(x, y) {
 function drawTrack() {
     ctx.beginPath();
     ctx.arc(track.outerWall.x, track.outerWall.y, track.outerWall.radius, 0, Math.PI * 2);
-    ctx.fillStyle = "#333"; 
-    ctx.fill();
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = "#fff"; 
-    ctx.stroke();
+    ctx.fillStyle = "#333"; ctx.fill();
+    ctx.lineWidth = 6; ctx.strokeStyle = "#fff"; ctx.stroke();
 
     ctx.beginPath();
     ctx.arc(track.innerWall.x, track.innerWall.y, track.innerWall.radius, 0, Math.PI * 2);
-    ctx.fillStyle = "#2e7d32"; 
-    ctx.fill();
-    ctx.strokeStyle = "#fff"; 
-    ctx.stroke();
+    ctx.fillStyle = "#2e7d32"; ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.stroke();
 
     ctx.fillStyle = "#fff";
     ctx.fillRect(400, 20, 4, track.outerWall.radius - track.innerWall.radius);
@@ -240,13 +244,10 @@ function drawTrack() {
 // Main Loop
 function gameLoop() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-
     drawTrack();
 
     ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
-    skidmarks.forEach(sm => {
-        ctx.fillRect(sm.x, sm.y, 4, 4);
-    });
+    skidmarks.forEach(sm => ctx.fillRect(sm.x, sm.y, 4, 4));
 
     car.update();
     createSkidmark(car.x, car.y);
