@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RC Drift Racer</title>
+    <style>
+        body {
+            margin: 0;
+            background: #222;
+            color: white;
+            font-family: sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+        canvas {
+            background: #333;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            border: 4px solid #555;
+            border-radius: 4px;
+        }
+        .controls {
+            margin-top: 15px;
+            text-align: center;
+            color: #aaa;
+        }
+        span { color: #00ffcc; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <h2>RC Drift Racer Prototype</h2>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div class="controls">
+        Controls: <span>W/S</span> to Accelerate/Brake | <span>A/D</span> to Steer | <span>Spacebar</span> to Drift
+    </div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// Keyboard Input Tracking
+const keys = { w: false, a: false, s: false, d: false, Space: false };
+
+window.addEventListener("keydown", (e) => {
+    let key = e.key.toLowerCase();
+    if (e.code === "Space") key = "Space";
+    if (key in keys) keys[key] = true;
+});
+
+window.addEventListener("keyup", (e) => {
+    let key = e.key.toLowerCase();
+    if (e.code === "Space") key = "Space";
+    if (key in keys) keys[key] = false;
+});
+
+// Car Object
+const car = {
+    x: 400,
+    y: 300,
+    width: 30,
+    height: 15,
+    angle: 0,            // Direction the car is facing
+    moveAngle: 0,        // Direction the car is actually moving (inertia)
+    speed: 0,
+    maxSpeed: 6,
+    accel: 0.15,
+    decel: 0.05,
+    turnSpeed: 0.05,
+    
+    // Friction coefficients
+    forwardFriction: 0.98,
+    lateralFriction: 0.88, // Standard grip (prevents sliding)
+    driftFriction: 0.97,   // Lower friction when drifting (allows sliding)
+
+    // Velocity vectors
+    vx: 0,
+    vy: 0,
+
+    update() {
+        // 1. Handle Steering
+        if (this.speed !== 0) {
+            // Reverse steering direction if driving backwards
+            const directionMultiplier = this.speed > 0 ? 1 : -1;
+            if (keys.a) this.angle -= this.turnSpeed * directionMultiplier * (Math.abs(this.speed) / this.maxSpeed + 0.3);
+            if (keys.d) this.angle += this.turnSpeed * directionMultiplier * (Math.abs(this.speed) / this.maxSpeed + 0.3);
+        }
+
+        // 2. Handle Acceleration
+        if (keys.w) {
+            this.speed = Math.min(this.speed + this.accel, this.maxSpeed);
+        } else if (keys.s) {
+            this.speed = Math.max(this.speed - this.accel, -this.maxSpeed / 2); // Half speed in reverse
+        } else {
+            // Natural deceleration
+            if (this.speed > 0) this.speed = Math.max(this.speed - this.decel, 0);
+            if (this.speed < 0) this.speed = Math.min(this.speed + this.decel, 0);
+        }
+
+        // 3. Drift vs Grip Physics
+        // Calculate forward capability based on facing angle
+        let forwardX = Math.cos(this.angle) * this.speed;
+        let forwardY = Math.sin(this.angle) * this.speed;
+
+        // Determine current grip level based on Spacebar
+        let currentLateralFriction = keys.Space ? this.driftFriction : this.lateralFriction;
+
+        // Blend current velocity with intended forward velocity
+        // High lateral friction snaps velocity to car angle quickly. Low friction lets it slide.
+        this.vx = this.vx * currentLateralFriction + forwardX * (1 - currentLateralFriction);
+        this.vy = this.vy * currentLateralFriction + forwardY * (1 - currentLateralFriction);
+
+        // 4. Apply Position
+        this.x += this.vx;
+        this.y += this.vy;
+
+        // Screen boundaries wrapping (for sandbox testing)
+        if (this.x > canvas.width) this.x = 0;
+        if (this.x < 0) this.x = canvas.width;
+        if (this.y > canvas.height) this.y = 0;
+        if (this.y < 0) this.y = canvas.height;
+    },
+
+    draw() {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.angle);
+
+        // Draw Car Body
+        ctx.fillStyle = keys.Space ? "#ff3366" : "#00ffcc"; // Changes color when drifting
+        ctx.fillRect(-this.width / 2, -this.height / 2, this.width, this.height);
+
+        // Draw Windshield/Front indicator
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(this.width / 4, -this.height / 2 + 2, this.width / 4, this.height - 4);
+
+        // Draw Wheels
+        ctx.fillStyle = "#111";
+        ctx.fillRect(-this.width/2 + 2, -this.height/2 - 3, 6, 3); // Top Left
+        ctx.fillRect(this.width/2 - 8, -this.height/2 - 3, 6, 3);  // Top Right
+        ctx.fillRect(-this.width/2 + 2, this.height/2, 6, 3);     // Bottom Left
+        ctx.fillRect(this.width/2 - 8, this.height/2, 6, 3);      // Bottom Right
+
+        ctx.restore();
+    }
+};
+
+// Simple Skidmark Particle System
+const skidmarks = [];
+function createSkidmark(x, y) {
+    if (keys.Space && Math.abs(car.speed) > 1) {
+        skidmarks.push({ x, y, alpha: 0.4 });
+    }
+    if (skidmarks.length > 500) skidmarks.shift(); // Limit array size
+}
+
+// Main Game Loop
+function gameLoop() {
+    // Clear canvas
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Update & Draw Skidmarks
+    ctx.fillStyle = "rgba(0, 0, 0, 0.15)";
+    skidmarks.forEach(sm => {
+        ctx.fillRect(sm.x, sm.y, 3, 3);
+    });
+
+    // Update & Draw Car
+    car.update();
+    createSkidmark(car.x, car.y);
+    car.draw();
+
+    requestAnimationFrame(gameLoop);
+}
+
+// Start Game
+gameLoop();
+</script>
+</body>
+</html>
